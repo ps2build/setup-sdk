@@ -96320,49 +96320,24 @@ const external_node_child_process_namespaceObject = __WEBPACK_EXTERNAL_createReq
 
 
 
+const MANIFEST_URL = "https://raw.githubusercontent.com/ps2build/manifest/main/latest.json";
 async function main() {
     const ps2dev = getInput("ps2dev", { required: true });
     const version = getInput("version") || "latest";
     const force = getInput("force").toLowerCase() === "true";
     const components = parseComponents(getInput("components"));
-    const api = version === "latest"
-        ? "https://api.github.com/repos/ps2build/ps2build/releases/latest"
-        : `https://api.github.com/repos/ps2build/ps2build/releases/tags/${version}`;
     info(`Resolving ps2build release: ${version}`);
-    const response = await fetch(api);
-    if (!response.ok) {
-        throw new Error(`Failed to query ps2build release: HTTP ${response.status} ${response.statusText}`);
-    }
-    const release = (await response.json());
-    const tag = release.tag_name;
-    if (!tag) {
-        throw new Error("Release did not contain tag_name");
-    }
-    let assetName;
-    if (process.platform === "win32" && process.arch === "x64") {
-        assetName = `ps2build-${tag}-windows-amd64.exe`;
-    }
-    else if (process.platform === "linux" && process.arch === "x64") {
-        assetName = `ps2build-${tag}-linux-amd64`;
-    }
-    else {
-        throw new Error(`Unsupported platform: ${process.platform}/${process.arch}`);
-    }
-    const asset = release.assets.find((candidate) => candidate.name === assetName);
-    if (!asset) {
-        const available = release.assets
-            .map((candidate) => candidate.name)
-            .join(", ");
-        throw new Error(`No ps2build asset '${assetName}' found in release ${tag}.` +
-            (available ? ` Available assets: ${available}` : ""));
-    }
+    const { tag, assetName, url } = await resolveRelease(version);
     let cachedPath = force ? "" : find("ps2build", tag);
     if (cachedPath) {
         info(`Found ps2build ${tag} in tool cache.`);
     }
     else {
         info(`Downloading ps2build ${tag}...`);
-        const downloadedPath = await downloadTool(asset.browser_download_url);
+        const downloadedPath = await downloadTool(url).catch((error) => {
+            throw new Error(`Failed to download '${assetName}' from ps2build release ${tag}: ` +
+                (error instanceof Error ? error.message : String(error)));
+        });
         if (process.platform !== "win32") {
             external_node_fs_namespaceObject.chmodSync(downloadedPath, 0o755);
         }
@@ -96439,6 +96414,73 @@ async function main() {
     }
     setOutput("version", tag);
     info(`setup-sdk completed successfully using ps2build ${tag}`);
+}
+function assetNameFor(tag) {
+    if (process.platform === "win32" && process.arch === "x64") {
+        return `ps2build-${tag}-windows-amd64.exe`;
+    }
+    if (process.platform === "linux" && process.arch === "x64") {
+        return `ps2build-${tag}-linux-amd64`;
+    }
+    throw new Error(`Unsupported platform: ${process.platform}/${process.arch}`);
+}
+// The GitHub API limits requests that carry no token, so the API is only the fallback for "latest".
+async function resolveRelease(version) {
+    if (version !== "latest") {
+        const assetName = assetNameFor(version);
+        const url = `https://github.com/ps2build/ps2build/releases/download/${version}/${assetName}`;
+        return { tag: version, assetName, url };
+    }
+    const fromManifest = await latestFromManifest();
+    if (fromManifest) {
+        return fromManifest;
+    }
+    info("The release manifest has no usable ps2build entry - asking the GitHub API.");
+    return latestFromApi();
+}
+async function latestFromManifest() {
+    let manifest;
+    try {
+        const response = await fetch(MANIFEST_URL);
+        if (!response.ok) {
+            return undefined;
+        }
+        manifest = (await response.json());
+    }
+    catch {
+        return undefined;
+    }
+    const entry = manifest.version === 1 ? manifest.components?.ps2build : undefined;
+    if (!entry?.tag) {
+        return undefined;
+    }
+    const assetName = assetNameFor(entry.tag);
+    const asset = entry.assets?.find((candidate) => candidate.name === assetName);
+    if (!asset) {
+        return undefined;
+    }
+    return { tag: entry.tag, assetName, url: asset.url };
+}
+async function latestFromApi() {
+    const response = await fetch("https://api.github.com/repos/ps2build/ps2build/releases/latest");
+    if (!response.ok) {
+        throw new Error(`Failed to query ps2build release: HTTP ${response.status} ${response.statusText}`);
+    }
+    const release = (await response.json());
+    const tag = release.tag_name;
+    if (!tag) {
+        throw new Error("Release did not contain tag_name");
+    }
+    const assetName = assetNameFor(tag);
+    const asset = release.assets.find((candidate) => candidate.name === assetName);
+    if (!asset) {
+        const available = release.assets
+            .map((candidate) => candidate.name)
+            .join(", ");
+        throw new Error(`No ps2build asset '${assetName}' found in release ${tag}.` +
+            (available ? ` Available assets: ${available}` : ""));
+    }
+    return { tag, assetName, url: asset.browser_download_url };
 }
 function parseComponents(raw) {
     return raw
