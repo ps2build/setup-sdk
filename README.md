@@ -1,46 +1,84 @@
-# setup-sdk
+<p align="center"><img src="branding/icon.png" alt="ps2build" width="120"></p>
 
-GitHub Action that prepares a runner to build a PlayStation 2 program. It downloads [ps2build](https://github.com/ps2build/ps2build), then runs `ps2build update`, which installs the toolchain, `ninja`, `tools`, `vcl` and the `sdk-core` and `sdk-world` package tiers from their own releases.
+<h1 align="center">setup-sdk</h1>
 
-To build `sdk-core` or `sdk-world` from source, set `components` to the toolchain and tools only, so no prebuilt SDK packages are installed:
+This action sets up a PlayStation 2 build environment for use in GitHub Actions. It does these steps:
 
-```yaml
-- uses: ps2build/setup-sdk@master
-  with:
-    ps2dev: /opt/ps2dev
-    components: toolchain,tools,ninja
-```
+- It downloads [ps2build](https://github.com/ps2build/ps2build) and adds it to `PATH`.
+- It installs the toolchain, the build tools, and the `sdk-core` and `sdk-world` packages from their releases.
+- It keeps the downloads in a cache.
+
+The action operates on Linux x64 and Windows x64 runners.
 
 ## Usage
 
+See [action.yml](action.yml).
+
 ```yaml
-- uses: ps2build/setup-sdk@master
+- uses: ps2build/setup-sdk@v1
   with:
-    ps2dev: /opt/ps2dev
+    # The ps2build release tag to download, or "latest".
+    # Default: latest
+    version: 'latest'
+
+    # The component names to install. Use commas or new lines between the names.
+    # Default: all components
+    components: 'toolchain,tools,ninja'
+
+    # Set this option to "true" to install the components again.
+    # Default: false
+    force: false
 ```
 
-## Inputs
+**Basic:**
 
-| Input | Default | Description |
-|---|---|---|
-| `ps2dev` | required | Directory to install into |
-| `version` | `latest` | ps2build release tag to bootstrap with |
-| `components` | all | Comma or newline-separated component names to install, such as `toolchain,tools,ninja` |
-| `force` | `false` | Reinstall components even if current |
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: ps2build/setup-sdk@v1
+  - run: ps2build build
+```
+
+**A specified ps2build release:**
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: ps2build/setup-sdk@v1
+    with:
+      version: 'v2026.11.11'
+  - run: ps2build build
+```
+
+## Build the SDK packages from source
+
+To build `sdk-core` or `sdk-world` from source, do not install the prebuilt SDK packages. Set `components` to the toolchain and the tools only:
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: ps2build/setup-sdk@v1
+    with:
+      components: toolchain,tools,ninja
+  - run: ps2build install
+```
 
 ## Outputs
 
 | Output | Description |
 |---|---|
-| `version` | The ps2build release tag that was installed |
+| `version` | The ps2build release tag that the action installed. |
 
-## Development
+## Caching
 
-```sh
-npm ci
-npm run build
-```
+- The action keeps the ps2build executable in the tool cache of the runner.
+- If you set `components`, the action also keeps the installed components in the Actions cache. On the next run, the action updates only the components that have a new release.
+- If `force` is `true`, the action does not use these caches.
 
 ## License
 
-[CC0 1.0](LICENSE).
+The scripts and documentation in this project are released under [CC0 1.0](LICENSE).
+
+## Contributions
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
