@@ -96320,6 +96320,7 @@ const external_node_child_process_namespaceObject = __WEBPACK_EXTERNAL_createReq
 
 
 
+
 const MANIFEST_URL = "https://raw.githubusercontent.com/ps2build/manifest/main/latest.json";
 const LATEST_RELEASE_URL = "https://api.github.com/repos/ps2build/ps2build/releases/latest";
 const src_IS_WINDOWS = process.platform === "win32";
@@ -96328,7 +96329,7 @@ async function main() {
     info(`Resolving ps2build release: ${inputs.version}`);
     const release = await resolveRelease(inputs.version);
     const cachedExecutable = await fetchPs2build(release, inputs.force);
-    const executable = installPs2build(cachedExecutable, inputs.ps2dev);
+    const executable = installPs2build(cachedExecutable, inputs.installDir);
     if (inputs.components.length === 0) {
         await updateAll(executable, inputs.force);
     }
@@ -96340,11 +96341,24 @@ async function main() {
 }
 function readInputs() {
     return {
-        ps2dev: getInput("ps2dev", { required: true }),
+        installDir: defaultInstallDir(),
         version: getInput("version") || "latest",
         force: getInput("force").toLowerCase() === "true",
         components: parseComponents(getInput("components")),
     };
+}
+// This is the directory that the ps2build install scripts use.
+function defaultInstallDir() {
+    if (process.env.PS2BUILD_INSTALL_DIR) {
+        return process.env.PS2BUILD_INSTALL_DIR;
+    }
+    if (!src_IS_WINDOWS) {
+        return external_node_path_namespaceObject.join(external_node_os_namespaceObject.homedir(), ".local", "share", "ps2build");
+    }
+    if (!process.env.LOCALAPPDATA) {
+        throw new Error("LOCALAPPDATA is not set. Set PS2BUILD_INSTALL_DIR.");
+    }
+    return external_node_path_namespaceObject.join(process.env.LOCALAPPDATA, "ps2build");
 }
 function parseComponents(raw) {
     return raw
@@ -96448,13 +96462,13 @@ async function downloadToToolCache(release) {
     info(`Cached ps2build ${tag} at ${cachedDirectory}`);
     return cachedDirectory;
 }
-// ps2build finds the SDK root from its own directory. Put the executable in `ps2dev`, not in `ps2dev`/bin.
-function installPs2build(cachedExecutable, ps2dev) {
-    const executable = external_node_path_namespaceObject.join(ps2dev, src_IS_WINDOWS ? "ps2build.exe" : "ps2build");
-    external_node_fs_namespaceObject.mkdirSync(ps2dev, { recursive: true });
+// ps2build finds the SDK root from its own directory. Put the executable in `installDir`, not in `installDir`/bin.
+function installPs2build(cachedExecutable, installDir) {
+    const executable = external_node_path_namespaceObject.join(installDir, src_IS_WINDOWS ? "ps2build.exe" : "ps2build");
+    external_node_fs_namespaceObject.mkdirSync(installDir, { recursive: true });
     copyExecutable(cachedExecutable, executable);
     info(`Installed ps2build to ${executable}`);
-    addPath(ps2dev);
+    addPath(installDir);
     return executable;
 }
 function copyExecutable(from, to) {
@@ -96471,15 +96485,15 @@ async function updateAll(executable, force) {
     await run(executable, force ? ["update", "--force"] : ["update"]);
 }
 async function updateComponents(executable, cachedExecutable, tag, inputs) {
-    const { ps2dev, components, force } = inputs;
+    const { installDir, components, force } = inputs;
     const sortedComponents = [...components].sort();
-    const cachePrefix = `ps2dev-${process.platform}-${process.arch}-${sortedComponents.join("_")}`;
+    const cachePrefix = `setup-sdk-${process.platform}-${process.arch}-${sortedComponents.join("_")}`;
     const cacheKey = `${cachePrefix}-${process.env.GITHUB_RUN_ID ?? Date.now()}`;
     const cacheEnabled = isFeatureAvailable();
     if (!cacheEnabled) {
         info("Actions cache is not available on this runner - skipping component cache, updating everything unconditionally.");
     }
-    else if (!force && (await restoreComponentCache(ps2dev, cacheKey, cachePrefix))) {
+    else if (!force && (await restoreComponentCache(installDir, cacheKey, cachePrefix))) {
         // The restored directory can contain an older ps2build.
         copyExecutable(cachedExecutable, executable);
         info(`Reinstalled ps2build ${tag} over the restored cache`);
@@ -96488,12 +96502,12 @@ async function updateComponents(executable, cachedExecutable, tag, inputs) {
         await updateComponent(executable, component, force);
     }
     if (cacheEnabled) {
-        await saveComponentCache(ps2dev, cacheKey);
+        await saveComponentCache(installDir, cacheKey);
     }
 }
-async function restoreComponentCache(ps2dev, cacheKey, cachePrefix) {
+async function restoreComponentCache(installDir, cacheKey, cachePrefix) {
     info(`Restoring component cache (prefix: ${cachePrefix})...`);
-    const restoredKey = await restoreCache([ps2dev], cacheKey, [cachePrefix]);
+    const restoredKey = await restoreCache([installDir], cacheKey, [cachePrefix]);
     if (!restoredKey) {
         info("No matching component cache found - installing from scratch.");
         return false;
@@ -96501,10 +96515,10 @@ async function restoreComponentCache(ps2dev, cacheKey, cachePrefix) {
     info(`Restored component cache from key: ${restoredKey}`);
     return true;
 }
-async function saveComponentCache(ps2dev, cacheKey) {
+async function saveComponentCache(installDir, cacheKey) {
     info(`Saving component cache (key: ${cacheKey})...`);
     try {
-        await cache_saveCache([ps2dev], cacheKey);
+        await cache_saveCache([installDir], cacheKey);
     }
     catch (error) {
         warning(`Failed to save component cache: ${errorMessage(error)}`);

@@ -6,9 +6,6 @@ branding:
   icon: 'package'
   color: 'blue'
 inputs:
-  ps2dev:
-    description: 'The directory to install into.'
-    required: true
   version:
     description: 'The ps2build release tag to download, or "latest".'
     required: false

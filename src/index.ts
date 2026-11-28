@@ -2,11 +2,12 @@ import * as core from "@actions/core";
 import * as tc from "@actions/tool-cache";
 import * as cache from "@actions/cache";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 
 interface Inputs {
-  ps2dev: string;
+  installDir: string;
   version: string;
   force: boolean;
   components: string[];
@@ -53,7 +54,7 @@ async function main(): Promise<void> {
   const release = await resolveRelease(inputs.version);
 
   const cachedExecutable = await fetchPs2build(release, inputs.force);
-  const executable = installPs2build(cachedExecutable, inputs.ps2dev);
+  const executable = installPs2build(cachedExecutable, inputs.installDir);
 
   if (inputs.components.length === 0) {
     await updateAll(executable, inputs.force);
@@ -67,11 +68,28 @@ async function main(): Promise<void> {
 
 function readInputs(): Inputs {
   return {
-    ps2dev: core.getInput("ps2dev", { required: true }),
+    installDir: defaultInstallDir(),
     version: core.getInput("version") || "latest",
     force: core.getInput("force").toLowerCase() === "true",
     components: parseComponents(core.getInput("components")),
   };
+}
+
+// This is the directory that the ps2build install scripts use.
+function defaultInstallDir(): string {
+  if (process.env.PS2BUILD_INSTALL_DIR) {
+    return process.env.PS2BUILD_INSTALL_DIR;
+  }
+
+  if (!IS_WINDOWS) {
+    return path.join(os.homedir(), ".local", "share", "ps2build");
+  }
+
+  if (!process.env.LOCALAPPDATA) {
+    throw new Error("LOCALAPPDATA is not set. Set PS2BUILD_INSTALL_DIR.");
+  }
+
+  return path.join(process.env.LOCALAPPDATA, "ps2build");
 }
 
 function parseComponents(raw: string): string[] {
@@ -215,15 +233,15 @@ async function downloadToToolCache(release: ResolvedRelease): Promise<string> {
   return cachedDirectory;
 }
 
-// ps2build finds the SDK root from its own directory. Put the executable in `ps2dev`, not in `ps2dev`/bin.
-function installPs2build(cachedExecutable: string, ps2dev: string): string {
-  const executable = path.join(ps2dev, IS_WINDOWS ? "ps2build.exe" : "ps2build");
+// ps2build finds the SDK root from its own directory. Put the executable in `installDir`, not in `installDir`/bin.
+function installPs2build(cachedExecutable: string, installDir: string): string {
+  const executable = path.join(installDir, IS_WINDOWS ? "ps2build.exe" : "ps2build");
 
-  fs.mkdirSync(ps2dev, { recursive: true });
+  fs.mkdirSync(installDir, { recursive: true });
   copyExecutable(cachedExecutable, executable);
   core.info(`Installed ps2build to ${executable}`);
 
-  core.addPath(ps2dev);
+  core.addPath(installDir);
 
   return executable;
 }
@@ -253,15 +271,15 @@ async function updateComponents(
   tag: string,
   inputs: Inputs,
 ): Promise<void> {
-  const { ps2dev, components, force } = inputs;
+  const { installDir, components, force } = inputs;
   const sortedComponents = [...components].sort();
-  const cachePrefix = `ps2dev-${process.platform}-${process.arch}-${sortedComponents.join("_")}`;
+  const cachePrefix = `setup-sdk-${process.platform}-${process.arch}-${sortedComponents.join("_")}`;
   const cacheKey = `${cachePrefix}-${process.env.GITHUB_RUN_ID ?? Date.now()}`;
   const cacheEnabled = cache.isFeatureAvailable();
 
   if (!cacheEnabled) {
     core.info("Actions cache is not available on this runner - skipping component cache, updating everything unconditionally.");
-  } else if (!force && (await restoreComponentCache(ps2dev, cacheKey, cachePrefix))) {
+  } else if (!force && (await restoreComponentCache(installDir, cacheKey, cachePrefix))) {
     // The restored directory can contain an older ps2build.
     copyExecutable(cachedExecutable, executable);
     core.info(`Reinstalled ps2build ${tag} over the restored cache`);
@@ -272,18 +290,18 @@ async function updateComponents(
   }
 
   if (cacheEnabled) {
-    await saveComponentCache(ps2dev, cacheKey);
+    await saveComponentCache(installDir, cacheKey);
   }
 }
 
 async function restoreComponentCache(
-  ps2dev: string,
+  installDir: string,
   cacheKey: string,
   cachePrefix: string,
 ): Promise<boolean> {
   core.info(`Restoring component cache (prefix: ${cachePrefix})...`);
 
-  const restoredKey = await cache.restoreCache([ps2dev], cacheKey, [cachePrefix]);
+  const restoredKey = await cache.restoreCache([installDir], cacheKey, [cachePrefix]);
 
   if (!restoredKey) {
     core.info("No matching component cache found - installing from scratch.");
@@ -295,11 +313,11 @@ async function restoreComponentCache(
   return true;
 }
 
-async function saveComponentCache(ps2dev: string, cacheKey: string): Promise<void> {
+async function saveComponentCache(installDir: string, cacheKey: string): Promise<void> {
   core.info(`Saving component cache (key: ${cacheKey})...`);
 
   try {
-    await cache.saveCache([ps2dev], cacheKey);
+    await cache.saveCache([installDir], cacheKey);
   } catch (error) {
     core.warning(`Failed to save component cache: ${errorMessage(error)}`);
   }
