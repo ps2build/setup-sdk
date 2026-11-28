@@ -2,7 +2,6 @@ import * as core from "@actions/core";
 import * as tc from "@actions/tool-cache";
 import * as cache from "@actions/cache";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 
@@ -68,28 +67,22 @@ async function main(): Promise<void> {
 
 function readInputs(): Inputs {
   return {
-    installDir: defaultInstallDir(),
+    installDir: sdkDirectory(),
     version: core.getInput("version") || "latest",
     force: core.getInput("force").toLowerCase() === "true",
     components: parseComponents(core.getInput("components")),
   };
 }
 
-// This is the directory that the ps2build install scripts use.
-function defaultInstallDir(): string {
-  if (process.env.PS2BUILD_INSTALL_DIR) {
-    return process.env.PS2BUILD_INSTALL_DIR;
+// The SDK goes into the tool directory of the runner, where setup actions put their tools.
+function sdkDirectory(): string {
+  const toolDirectory = process.env.RUNNER_TOOL_CACHE;
+
+  if (!toolDirectory) {
+    throw new Error("RUNNER_TOOL_CACHE is not set.");
   }
 
-  if (!IS_WINDOWS) {
-    return path.join(os.homedir(), ".local", "share", "ps2build");
-  }
-
-  if (!process.env.LOCALAPPDATA) {
-    throw new Error("LOCALAPPDATA is not set. Set PS2BUILD_INSTALL_DIR.");
-  }
-
-  return path.join(process.env.LOCALAPPDATA, "ps2build");
+  return path.join(toolDirectory, "ps2build-sdk", process.arch);
 }
 
 function parseComponents(raw: string): string[] {
@@ -246,9 +239,23 @@ function installPs2build(cachedExecutable: string, installDir: string): string {
   return executable;
 }
 
+// The tool directory can stay between jobs, and a different job can run the executable at this time.
+// Linux does not let a process write a file that runs, so do not copy a file that is already correct.
 function copyExecutable(from: string, to: string): void {
+  if (hasSameContent(from, to)) {
+    return;
+  }
+
   fs.copyFileSync(from, to);
   makeExecutable(to);
+}
+
+function hasSameContent(file: string, other: string): boolean {
+  if (!fs.existsSync(other)) {
+    return false;
+  }
+
+  return fs.readFileSync(file).equals(fs.readFileSync(other));
 }
 
 function makeExecutable(file: string): void {

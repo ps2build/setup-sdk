@@ -36,14 +36,15 @@ To build `sdk-core` or `sdk-world` from source, do not install the prebuilt SDK 
 
 ## Install directory
 
-The action installs into the default directory of ps2build. The ps2build install scripts use the same directory.
+The action installs into the tool directory of the runner. Other setup actions put their tools in the same directory.
 
 | Runner | Directory |
 |---|---|
-| Linux | `$HOME/.local/share/ps2build` |
-| Windows | `%LOCALAPPDATA%\ps2build` |
+| Linux, GitHub-hosted | `/opt/hostedtoolcache/ps2build-sdk/x64` |
+| Windows, GitHub-hosted | `C:\hostedtoolcache\windows\ps2build-sdk\x64` |
+| Self-hosted | `ps2build-sdk/x64` in the directory that `RUNNER_TOOL_CACHE` gives |
 
-If the environment variable `PS2BUILD_INSTALL_DIR` has a value, the action uses that directory.
+On a self-hosted runner, the directory stays between jobs. Then the action updates only the components that have a new release.
 
 ## Outputs
 

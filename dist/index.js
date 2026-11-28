@@ -96320,7 +96320,6 @@ const external_node_child_process_namespaceObject = __WEBPACK_EXTERNAL_createReq
 
 
 
-
 const MANIFEST_URL = "https://raw.githubusercontent.com/ps2build/manifest/main/latest.json";
 const LATEST_RELEASE_URL = "https://api.github.com/repos/ps2build/ps2build/releases/latest";
 const src_IS_WINDOWS = process.platform === "win32";
@@ -96341,24 +96340,19 @@ async function main() {
 }
 function readInputs() {
     return {
-        installDir: defaultInstallDir(),
+        installDir: sdkDirectory(),
         version: getInput("version") || "latest",
         force: getInput("force").toLowerCase() === "true",
         components: parseComponents(getInput("components")),
     };
 }
-// This is the directory that the ps2build install scripts use.
-function defaultInstallDir() {
-    if (process.env.PS2BUILD_INSTALL_DIR) {
-        return process.env.PS2BUILD_INSTALL_DIR;
+// The SDK goes into the tool directory of the runner, where setup actions put their tools.
+function sdkDirectory() {
+    const toolDirectory = process.env.RUNNER_TOOL_CACHE;
+    if (!toolDirectory) {
+        throw new Error("RUNNER_TOOL_CACHE is not set.");
     }
-    if (!src_IS_WINDOWS) {
-        return external_node_path_namespaceObject.join(external_node_os_namespaceObject.homedir(), ".local", "share", "ps2build");
-    }
-    if (!process.env.LOCALAPPDATA) {
-        throw new Error("LOCALAPPDATA is not set. Set PS2BUILD_INSTALL_DIR.");
-    }
-    return external_node_path_namespaceObject.join(process.env.LOCALAPPDATA, "ps2build");
+    return external_node_path_namespaceObject.join(toolDirectory, "ps2build-sdk", process.arch);
 }
 function parseComponents(raw) {
     return raw
@@ -96471,9 +96465,20 @@ function installPs2build(cachedExecutable, installDir) {
     addPath(installDir);
     return executable;
 }
+// The tool directory can stay between jobs, and a different job can run the executable at this time.
+// Linux does not let a process write a file that runs, so do not copy a file that is already correct.
 function copyExecutable(from, to) {
+    if (hasSameContent(from, to)) {
+        return;
+    }
     external_node_fs_namespaceObject.copyFileSync(from, to);
     makeExecutable(to);
+}
+function hasSameContent(file, other) {
+    if (!external_node_fs_namespaceObject.existsSync(other)) {
+        return false;
+    }
+    return external_node_fs_namespaceObject.readFileSync(file).equals(external_node_fs_namespaceObject.readFileSync(other));
 }
 function makeExecutable(file) {
     if (!src_IS_WINDOWS) {
