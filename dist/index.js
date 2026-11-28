@@ -96321,115 +96321,41 @@ const external_node_child_process_namespaceObject = __WEBPACK_EXTERNAL_createReq
 
 
 const MANIFEST_URL = "https://raw.githubusercontent.com/ps2build/manifest/main/latest.json";
+const LATEST_RELEASE_URL = "https://api.github.com/repos/ps2build/ps2build/releases/latest";
+const src_IS_WINDOWS = process.platform === "win32";
 async function main() {
-    const ps2dev = getInput("ps2dev", { required: true });
-    const version = getInput("version") || "latest";
-    const force = getInput("force").toLowerCase() === "true";
-    const components = parseComponents(getInput("components"));
-    info(`Resolving ps2build release: ${version}`);
-    const { tag, assetName, url } = await resolveRelease(version);
-    let cachedPath = force ? "" : find("ps2build", tag);
-    if (cachedPath) {
-        info(`Found ps2build ${tag} in tool cache.`);
+    const inputs = readInputs();
+    info(`Resolving ps2build release: ${inputs.version}`);
+    const release = await resolveRelease(inputs.version);
+    const cachedExecutable = await fetchPs2build(release, inputs.force);
+    const executable = installPs2build(cachedExecutable, inputs.ps2dev);
+    if (inputs.components.length === 0) {
+        await updateAll(executable, inputs.force);
     }
     else {
-        info(`Downloading ps2build ${tag}...`);
-        const downloadedPath = await downloadTool(url).catch((error) => {
-            throw new Error(`Failed to download '${assetName}' from ps2build release ${tag}: ` +
-                (error instanceof Error ? error.message : String(error)));
-        });
-        if (process.platform !== "win32") {
-            external_node_fs_namespaceObject.chmodSync(downloadedPath, 0o755);
-        }
-        cachedPath = await cacheFile(downloadedPath, assetName, "ps2build", tag);
-        info(`Cached ps2build ${tag} at ${cachedPath}`);
+        await updateComponents(executable, cachedExecutable, release.tag, inputs);
     }
-    // Install flat (PS2DEV/ps2build, not PS2DEV/bin/ps2build) so root detection resolves to PS2DEV.
-    external_node_fs_namespaceObject.mkdirSync(ps2dev, { recursive: true });
-    const executableName = process.platform === "win32" ? "ps2build.exe" : "ps2build";
-    const executablePath = external_node_path_namespaceObject.join(ps2dev, executableName);
-    // tc.cacheFile and tc.find return the cache directory, not the file.
-    const cachedExecutablePath = external_node_path_namespaceObject.join(cachedPath, assetName);
-    external_node_fs_namespaceObject.copyFileSync(cachedExecutablePath, executablePath);
-    if (process.platform !== "win32") {
-        external_node_fs_namespaceObject.chmodSync(executablePath, 0o755);
-    }
-    info(`Installed ps2build to ${executablePath}`);
-    addPath(ps2dev);
-    if (components.length === 0) {
-        info(force ? "Running ps2build update --force..." : "Running ps2build update...");
-        const updateArgs = ["update"];
-        if (force) {
-            updateArgs.push("--force");
-        }
-        await run(executablePath, updateArgs);
-        setOutput("version", tag);
-        info(`setup-sdk completed successfully using ps2build ${tag}`);
-        return;
-    }
-    const sortedComponents = [...components].sort();
-    const cachePrefix = `ps2dev-${process.platform}-${process.arch}-${sortedComponents.join("_")}`;
-    const cacheKey = `${cachePrefix}-${process.env.GITHUB_RUN_ID ?? Date.now()}`;
-    const cacheEnabled = isFeatureAvailable();
-    if (!cacheEnabled) {
-        info("Actions cache is not available on this runner - skipping component cache, updating everything unconditionally.");
-    }
-    else if (!force) {
-        info(`Restoring component cache (prefix: ${cachePrefix})...`);
-        const restoredKey = await restoreCache([ps2dev], cacheKey, [cachePrefix]);
-        if (restoredKey) {
-            info(`Restored component cache from key: ${restoredKey}`);
-            external_node_fs_namespaceObject.copyFileSync(cachedExecutablePath, executablePath);
-            if (process.platform !== "win32") {
-                external_node_fs_namespaceObject.chmodSync(executablePath, 0o755);
-            }
-            info(`Reinstalled ps2build ${tag} over the restored cache`);
-        }
-        else {
-            info("No matching component cache found - installing from scratch.");
-        }
-    }
-    for (const component of components) {
-        if (force) {
-            info(`Running ps2build update ${component} --force...`);
-            await run(executablePath, ["update", component, "--force"]);
-            continue;
-        }
-        const checkOutput = await runCapture(executablePath, ["update", component, "--check"]);
-        if (isComponentCurrent(checkOutput, component)) {
-            info(`${component} is already up to date - skipping.`);
-            continue;
-        }
-        info(`Running ps2build update ${component}...`);
-        await run(executablePath, ["update", component]);
-    }
-    if (cacheEnabled) {
-        info(`Saving component cache (key: ${cacheKey})...`);
-        try {
-            await cache_saveCache([ps2dev], cacheKey);
-        }
-        catch (error) {
-            warning(`Failed to save component cache: ${error instanceof Error ? error.message : String(error)}`);
-        }
-    }
-    setOutput("version", tag);
-    info(`setup-sdk completed successfully using ps2build ${tag}`);
+    setOutput("version", release.tag);
+    info(`setup-sdk completed successfully using ps2build ${release.tag}`);
 }
-function assetNameFor(tag) {
-    if (process.platform === "win32" && process.arch === "x64") {
-        return `ps2build-${tag}-windows-amd64.exe`;
-    }
-    if (process.platform === "linux" && process.arch === "x64") {
-        return `ps2build-${tag}-linux-amd64`;
-    }
-    throw new Error(`Unsupported platform: ${process.platform}/${process.arch}`);
+function readInputs() {
+    return {
+        ps2dev: getInput("ps2dev", { required: true }),
+        version: getInput("version") || "latest",
+        force: getInput("force").toLowerCase() === "true",
+        components: parseComponents(getInput("components")),
+    };
 }
-// The GitHub API limits requests that carry no token, so the API is only the fallback for "latest".
+function parseComponents(raw) {
+    return raw
+        .split(/[,\n]/)
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0);
+}
+// The GitHub API limits requests that have no token. Use the API only if the manifest gives no result.
 async function resolveRelease(version) {
     if (version !== "latest") {
-        const assetName = assetNameFor(version);
-        const url = `https://github.com/ps2build/ps2build/releases/download/${version}/${assetName}`;
-        return { tag: version, assetName, url };
+        return releaseForTag(version);
     }
     const fromManifest = await latestFromManifest();
     if (fromManifest) {
@@ -96438,19 +96364,23 @@ async function resolveRelease(version) {
     info("The release manifest has no usable ps2build entry - asking the GitHub API.");
     return latestFromApi();
 }
+function releaseForTag(tag) {
+    const assetName = assetNameFor(tag);
+    const url = `https://github.com/ps2build/ps2build/releases/download/${tag}/${assetName}`;
+    return { tag, assetName, url };
+}
+function assetNameFor(tag) {
+    if (src_IS_WINDOWS && process.arch === "x64") {
+        return `ps2build-${tag}-windows-amd64.exe`;
+    }
+    if (process.platform === "linux" && process.arch === "x64") {
+        return `ps2build-${tag}-linux-amd64`;
+    }
+    throw new Error(`Unsupported platform: ${process.platform}/${process.arch}`);
+}
 async function latestFromManifest() {
-    let manifest;
-    try {
-        const response = await fetch(MANIFEST_URL);
-        if (!response.ok) {
-            return undefined;
-        }
-        manifest = (await response.json());
-    }
-    catch {
-        return undefined;
-    }
-    const entry = manifest.version === 1 ? manifest.components?.ps2build : undefined;
+    const manifest = await fetchManifest();
+    const entry = manifest?.version === 1 ? manifest.components?.ps2build : undefined;
     if (!entry?.tag) {
         return undefined;
     }
@@ -96461,8 +96391,20 @@ async function latestFromManifest() {
     }
     return { tag: entry.tag, assetName, url: asset.url };
 }
+async function fetchManifest() {
+    try {
+        const response = await fetch(MANIFEST_URL);
+        if (!response.ok) {
+            return undefined;
+        }
+        return (await response.json());
+    }
+    catch {
+        return undefined;
+    }
+}
 async function latestFromApi() {
-    const response = await fetch("https://api.github.com/repos/ps2build/ps2build/releases/latest");
+    const response = await fetch(LATEST_RELEASE_URL);
     if (!response.ok) {
         throw new Error(`Failed to query ps2build release: HTTP ${response.status} ${response.statusText}`);
     }
@@ -96482,58 +96424,105 @@ async function latestFromApi() {
     }
     return { tag, assetName, url: asset.browser_download_url };
 }
-function parseComponents(raw) {
-    return raw
-        .split(/[,\n]/)
-        .map((entry) => entry.trim())
-        .filter((entry) => entry.length > 0);
+// Returns the path of the ps2build executable in the tool cache.
+async function fetchPs2build(release, force) {
+    const { tag, assetName } = release;
+    let cachedDirectory = force ? "" : find("ps2build", tag);
+    if (cachedDirectory) {
+        info(`Found ps2build ${tag} in tool cache.`);
+    }
+    else {
+        cachedDirectory = await downloadToToolCache(release);
+    }
+    // `tc.find` and `tc.cacheFile` return the cache directory, not the file.
+    return external_node_path_namespaceObject.join(cachedDirectory, assetName);
 }
-function run(command, args) {
-    return new Promise((resolve, reject) => {
-        const child = (0,external_node_child_process_namespaceObject.spawn)(command, args, {
-            stdio: "inherit",
-            env: {
-                ...process.env,
-                PS2DEV: process.env.PS2DEV,
-            },
-        });
-        child.on("error", (error) => {
-            reject(new Error(`Failed to execute ${command}: ${error.message}`));
-        });
-        child.on("close", (code) => {
-            if (code === 0) {
-                resolve();
-                return;
-            }
-            reject(new Error(`${external_node_path_namespaceObject.basename(command)} ${args.join(" ")} ` +
-                `failed with exit code ${code ?? "unknown"}`));
-        });
+async function downloadToToolCache(release) {
+    const { tag, assetName, url } = release;
+    info(`Downloading ps2build ${tag}...`);
+    const downloadedPath = await downloadTool(url).catch((error) => {
+        throw new Error(`Failed to download '${assetName}' from ps2build release ${tag}: ${errorMessage(error)}`);
     });
+    makeExecutable(downloadedPath);
+    const cachedDirectory = await cacheFile(downloadedPath, assetName, "ps2build", tag);
+    info(`Cached ps2build ${tag} at ${cachedDirectory}`);
+    return cachedDirectory;
 }
-function runCapture(command, args) {
-    return new Promise((resolve, reject) => {
-        let stdout = "";
-        const child = (0,external_node_child_process_namespaceObject.spawn)(command, args, {
-            env: {
-                ...process.env,
-                PS2DEV: process.env.PS2DEV,
-            },
-        });
-        child.stdout.on("data", (chunk) => {
-            stdout += chunk.toString();
-        });
-        child.on("error", (error) => {
-            reject(new Error(`Failed to execute ${command}: ${error.message}`));
-        });
-        child.on("close", (code) => {
-            if (code === 0) {
-                resolve(stdout);
-                return;
-            }
-            reject(new Error(`${external_node_path_namespaceObject.basename(command)} ${args.join(" ")} ` +
-                `failed with exit code ${code ?? "unknown"}`));
-        });
-    });
+// ps2build finds the SDK root from its own directory. Put the executable in `ps2dev`, not in `ps2dev`/bin.
+function installPs2build(cachedExecutable, ps2dev) {
+    const executable = external_node_path_namespaceObject.join(ps2dev, src_IS_WINDOWS ? "ps2build.exe" : "ps2build");
+    external_node_fs_namespaceObject.mkdirSync(ps2dev, { recursive: true });
+    copyExecutable(cachedExecutable, executable);
+    info(`Installed ps2build to ${executable}`);
+    addPath(ps2dev);
+    return executable;
+}
+function copyExecutable(from, to) {
+    external_node_fs_namespaceObject.copyFileSync(from, to);
+    makeExecutable(to);
+}
+function makeExecutable(file) {
+    if (!src_IS_WINDOWS) {
+        external_node_fs_namespaceObject.chmodSync(file, 0o755);
+    }
+}
+async function updateAll(executable, force) {
+    info(force ? "Running ps2build update --force..." : "Running ps2build update...");
+    await run(executable, force ? ["update", "--force"] : ["update"]);
+}
+async function updateComponents(executable, cachedExecutable, tag, inputs) {
+    const { ps2dev, components, force } = inputs;
+    const sortedComponents = [...components].sort();
+    const cachePrefix = `ps2dev-${process.platform}-${process.arch}-${sortedComponents.join("_")}`;
+    const cacheKey = `${cachePrefix}-${process.env.GITHUB_RUN_ID ?? Date.now()}`;
+    const cacheEnabled = isFeatureAvailable();
+    if (!cacheEnabled) {
+        info("Actions cache is not available on this runner - skipping component cache, updating everything unconditionally.");
+    }
+    else if (!force && (await restoreComponentCache(ps2dev, cacheKey, cachePrefix))) {
+        // The restored directory can contain an older ps2build.
+        copyExecutable(cachedExecutable, executable);
+        info(`Reinstalled ps2build ${tag} over the restored cache`);
+    }
+    for (const component of components) {
+        await updateComponent(executable, component, force);
+    }
+    if (cacheEnabled) {
+        await saveComponentCache(ps2dev, cacheKey);
+    }
+}
+async function restoreComponentCache(ps2dev, cacheKey, cachePrefix) {
+    info(`Restoring component cache (prefix: ${cachePrefix})...`);
+    const restoredKey = await restoreCache([ps2dev], cacheKey, [cachePrefix]);
+    if (!restoredKey) {
+        info("No matching component cache found - installing from scratch.");
+        return false;
+    }
+    info(`Restored component cache from key: ${restoredKey}`);
+    return true;
+}
+async function saveComponentCache(ps2dev, cacheKey) {
+    info(`Saving component cache (key: ${cacheKey})...`);
+    try {
+        await cache_saveCache([ps2dev], cacheKey);
+    }
+    catch (error) {
+        warning(`Failed to save component cache: ${errorMessage(error)}`);
+    }
+}
+async function updateComponent(executable, component, force) {
+    if (force) {
+        info(`Running ps2build update ${component} --force...`);
+        await run(executable, ["update", component, "--force"]);
+        return;
+    }
+    const checkOutput = await run(executable, ["update", component, "--check"], true);
+    if (isComponentCurrent(checkOutput, component)) {
+        info(`${component} is already up to date - skipping.`);
+        return;
+    }
+    info(`Running ps2build update ${component}...`);
+    await run(executable, ["update", component]);
 }
 function isComponentCurrent(checkOutput, component) {
     for (const line of checkOutput.split("\n")) {
@@ -96550,7 +96539,32 @@ function isComponentCurrent(checkOutput, component) {
     }
     return false;
 }
+// If `capture` is true, the result is the standard output of the command. If not, the result is empty and the
+// output goes to the log of the runner.
+function run(command, args, capture = false) {
+    return new Promise((resolve, reject) => {
+        let stdout = "";
+        const child = (0,external_node_child_process_namespaceObject.spawn)(command, args, { stdio: capture ? "pipe" : "inherit" });
+        child.stdout?.on("data", (chunk) => {
+            stdout += chunk.toString();
+        });
+        child.on("error", (error) => {
+            reject(new Error(`Failed to execute ${command}: ${error.message}`));
+        });
+        child.on("close", (code) => {
+            if (code === 0) {
+                resolve(stdout);
+                return;
+            }
+            reject(new Error(`${external_node_path_namespaceObject.basename(command)} ${args.join(" ")} ` +
+                `failed with exit code ${code ?? "unknown"}`));
+        });
+    });
+}
+function errorMessage(error) {
+    return error instanceof Error ? error.message : String(error);
+}
 main().catch((error) => {
-    setFailed(error instanceof Error ? error.message : String(error));
+    setFailed(errorMessage(error));
 });
 
