@@ -1,32 +1,32 @@
 name: 'setup-sdk'
 description: >-
-  One-shot bootstrap: downloads ps2build directly, then runs
-  "ps2build update" to bootstrap the compiler toolchain and SDK
-  packages - ready to build a PS2 game.
+  Downloads ps2build and installs the PlayStation 2 toolchain and SDK
+  packages on the runner.
+branding:
+  icon: 'package'
+  color: 'blue'
 inputs:
   ps2dev:
-    description: 'Directory to install everything into'
+    description: 'The directory to install into.'
     required: true
   version:
-    description: 'ps2build release tag, or "latest"'
+    description: 'The ps2build release tag to download, or "latest".'
     required: false
     default: 'latest'
   components:
     description: >-
-      Comma or newline-separated component names (e.g.
-      "toolchain,tools,ninja") to install via "ps2build update
-      <name>", one call per name. If omitted, runs a plain
-      "ps2build update" with no argument, installing every component
-      - the previous, only behavior.
+      The component names to install. Use commas or new lines between
+      the names. Example: "toolchain,tools,ninja". If the value is
+      empty, the action installs all components.
     required: false
     default: ''
   force:
-    description: 'Reinstall every component even if already current'
+    description: 'If the value is "true", the action installs the components again.'
     required: false
     default: 'false'
 outputs:
   version:
-    description: 'The resolved ps2build release tag that was installed'
+    description: 'The ps2build release tag that the action installed.'
 runs:
   using: node24
   main: dist/index.js

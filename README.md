@@ -1,45 +1,65 @@
-# setup-sdk
+<p align="center"><img src="branding/icon.png" alt="ps2build" width="120"></p>
 
-GitHub Action that prepares a runner to build a PlayStation 2 program. It downloads [ps2build](https://github.com/ps2build/ps2build), then runs `ps2build update`, which installs the toolchain, `ninja`, `tools`, `vcl` and the `sdk-core` and `sdk-world` package tiers from their own releases.
+<h1 align="center">setup-sdk</h1>
 
-To build `sdk-core` or `sdk-world` from source, set `components` to the toolchain and tools only, so no prebuilt SDK packages are installed:
+`setup-sdk` is a GitHub Action. It prepares a runner to build a PlayStation 2 program.
 
-```yaml
-- uses: ps2build/setup-sdk@master
-  with:
-    ps2dev: /opt/ps2dev
-    components: toolchain,tools,ninja
-```
+The action does these steps:
+
+1. It downloads [ps2build](https://github.com/ps2build/ps2build) into the `ps2dev` directory.
+2. It adds the `ps2dev` directory to `PATH`.
+3. It runs `ps2build update`. This command installs the toolchain, the build tools, and the `sdk-core` and `sdk-world` packages from their releases.
 
 ## Usage
 
 ```yaml
-- uses: ps2build/setup-sdk@master
+- uses: ps2build/setup-sdk@v1
   with:
     ps2dev: /opt/ps2dev
+```
+
+### Build the SDK packages from source
+
+To build `sdk-core` or `sdk-world` from source, do not install the prebuilt SDK packages. Set `components` to the toolchain and the tools only:
+
+```yaml
+- uses: ps2build/setup-sdk@v1
+  with:
+    ps2dev: /opt/ps2dev
+    components: toolchain,tools,ninja
 ```
 
 ## Inputs
 
 | Input | Default | Description |
 |---|---|---|
-| `ps2dev` | required | Directory to install into |
-| `version` | `latest` | ps2build release tag to bootstrap with |
-| `components` | all | Comma or newline-separated component names to install, such as `toolchain,tools,ninja` |
-| `force` | `false` | Reinstall components even if current |
+| `ps2dev` | required | The directory to install into. |
+| `version` | `latest` | The ps2build release tag to download, or `latest`. |
+| `components` | all | The component names to install. Use commas or new lines between the names. Example: `toolchain,tools,ninja`. |
+| `force` | `false` | If the value is `true`, the action installs the components again. |
 
 ## Outputs
 
 | Output | Description |
 |---|---|
-| `version` | The ps2build release tag that was installed |
+| `version` | The ps2build release tag that the action installed. |
+
+## Runners
+
+The action operates on Linux x64 and Windows x64 runners. It stops with an error on other runners.
+
+## Cache
+
+- The action keeps the ps2build executable in the tool cache of the runner.
+- If you set `components`, the action also keeps the `ps2dev` directory in the Actions cache. On the next run, the action updates only the components that have a new release.
+- If `force` is `true`, the action does not use these caches.
 
 ## Development
 
-```sh
-npm ci
-npm run build
-```
+1. Run `npm ci`.
+2. Change the code in `src/`.
+3. Run `npm run build`.
+4. Commit `dist/` together with the change to `src/`.
 
 ## License
 
