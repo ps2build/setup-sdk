@@ -96589,18 +96589,38 @@ async function saveComponentCache(installDir, cacheKey) {
     }
 }
 async function updateComponent(executable, component, force) {
-    if (force) {
-        info(`Running ps2build update ${component} --force...`);
-        await run(executable, ["update", component, "--force"]);
-        return;
-    }
     const checkOutput = await run(executable, ["update", component, "--check"], true);
-    if (isComponentCurrent(checkOutput, component)) {
+    if (!force && isComponentCurrent(checkOutput, component)) {
         info(`${component} is already up to date - skipping.`);
         return;
     }
-    info(`Running ps2build update ${component}...`);
-    await run(executable, ["update", component]);
+    if (!isComponentInstalled(checkOutput, component) && (await hasComponentAdd(executable))) {
+        info(`Running ps2build component add ${component}...`);
+        await run(executable, ["component", "add", component]);
+        return;
+    }
+    const args = force ? ["update", component, "--force"] : ["update", component];
+    info(`Running ps2build ${args.join(" ")}...`);
+    await run(executable, args);
+}
+// A ps2build release before 1.0 has no "component add" command. Those releases install a component with "update".
+async function hasComponentAdd(executable) {
+    try {
+        await run(executable, ["component", "add", "--help"], true);
+        return true;
+    }
+    catch {
+        return false;
+    }
+}
+function isComponentInstalled(checkOutput, component) {
+    for (const line of checkOutput.split("\n")) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith(component) && trimmed.includes("(not installed)")) {
+            return false;
+        }
+    }
+    return true;
 }
 function isComponentCurrent(checkOutput, component) {
     for (const line of checkOutput.split("\n")) {
