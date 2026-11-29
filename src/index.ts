@@ -206,22 +206,26 @@ async function latestFromApi(): Promise<ResolvedRelease> {
 // Returns the path of the ps2build executable in the tool cache.
 async function fetchPs2build(release: ResolvedRelease, force: boolean): Promise<string> {
   const { tag, assetName } = release;
+  const expectedHash = await expectedSha256(release);
   let cachedDirectory = force ? "" : tc.find("ps2build", tag);
+
+  if (cachedDirectory && sha256Of(path.join(cachedDirectory, assetName)) !== expectedHash) {
+    core.warning(`The cached ps2build ${tag} does not have the expected SHA-256. Downloading it again.`);
+    cachedDirectory = "";
+  }
 
   if (cachedDirectory) {
     core.info(`Found ps2build ${tag} in tool cache.`);
   } else {
-    cachedDirectory = await downloadToToolCache(release);
+    cachedDirectory = await downloadToToolCache(release, expectedHash);
   }
 
   // `tc.find` and `tc.cacheFile` return the cache directory, not the file.
   return path.join(cachedDirectory, assetName);
 }
 
-async function downloadToToolCache(release: ResolvedRelease): Promise<string> {
+async function downloadToToolCache(release: ResolvedRelease, expectedHash: string): Promise<string> {
   const { tag, assetName, url } = release;
-
-  const expectedHash = await expectedSha256(release);
 
   core.info(`Downloading ps2build ${tag}...`);
 
@@ -242,7 +246,7 @@ async function downloadToToolCache(release: ResolvedRelease): Promise<string> {
 
 // A release that is given by tag has no hash from the manifest. Its SHA256SUMS file gives the hash without a GitHub API request.
 async function expectedSha256(release: ResolvedRelease): Promise<string> {
-  const hash = (release.sha256 ?? (await sha256FromChecksumFile(release))).toLowerCase();
+  const hash = (release.sha256 || (await sha256FromChecksumFile(release))).toLowerCase();
 
   if (!/^[0-9a-f]{64}$/.test(hash)) {
     throw new Error(
@@ -280,8 +284,17 @@ function sha256InChecksumFile(content: string, assetName: string): string {
   return "";
 }
 
+// Returns "" if the file cannot be read.
+function sha256Of(file: string): string {
+  try {
+    return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  } catch {
+    return "";
+  }
+}
+
 function verifySha256(file: string, assetName: string, expected: string): void {
-  const actual = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  const actual = sha256Of(file);
 
   if (actual !== expected) {
     fs.rmSync(file, { force: true });

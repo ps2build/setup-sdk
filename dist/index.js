@@ -96440,19 +96440,23 @@ async function latestFromApi() {
 // Returns the path of the ps2build executable in the tool cache.
 async function fetchPs2build(release, force) {
     const { tag, assetName } = release;
+    const expectedHash = await expectedSha256(release);
     let cachedDirectory = force ? "" : find("ps2build", tag);
+    if (cachedDirectory && sha256Of(external_node_path_namespaceObject.join(cachedDirectory, assetName)) !== expectedHash) {
+        warning(`The cached ps2build ${tag} does not have the expected SHA-256. Downloading it again.`);
+        cachedDirectory = "";
+    }
     if (cachedDirectory) {
         info(`Found ps2build ${tag} in tool cache.`);
     }
     else {
-        cachedDirectory = await downloadToToolCache(release);
+        cachedDirectory = await downloadToToolCache(release, expectedHash);
     }
     // `tc.find` and `tc.cacheFile` return the cache directory, not the file.
     return external_node_path_namespaceObject.join(cachedDirectory, assetName);
 }
-async function downloadToToolCache(release) {
+async function downloadToToolCache(release, expectedHash) {
     const { tag, assetName, url } = release;
-    const expectedHash = await expectedSha256(release);
     info(`Downloading ps2build ${tag}...`);
     const downloadedPath = await downloadTool(url).catch((error) => {
         throw new Error(`Failed to download '${assetName}' from ps2build release ${tag}: ${errorMessage(error)}`);
@@ -96465,7 +96469,7 @@ async function downloadToToolCache(release) {
 }
 // A release that is given by tag has no hash from the manifest. Its SHA256SUMS file gives the hash without a GitHub API request.
 async function expectedSha256(release) {
-    const hash = (release.sha256 ?? (await sha256FromChecksumFile(release))).toLowerCase();
+    const hash = (release.sha256 || (await sha256FromChecksumFile(release))).toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(hash)) {
         throw new Error(`ps2build release ${release.tag} publishes no valid SHA-256 for '${release.assetName}', so the download cannot be verified.`);
     }
@@ -96490,8 +96494,17 @@ function sha256InChecksumFile(content, assetName) {
     }
     return "";
 }
+// Returns "" if the file cannot be read.
+function sha256Of(file) {
+    try {
+        return external_node_crypto_.createHash("sha256").update(external_node_fs_namespaceObject.readFileSync(file)).digest("hex");
+    }
+    catch {
+        return "";
+    }
+}
 function verifySha256(file, assetName, expected) {
-    const actual = external_node_crypto_.createHash("sha256").update(external_node_fs_namespaceObject.readFileSync(file)).digest("hex");
+    const actual = sha256Of(file);
     if (actual !== expected) {
         external_node_fs_namespaceObject.rmSync(file, { force: true });
         throw new Error(`'${assetName}' failed verification: the release publishes SHA-256 ${expected}, the download has ${actual}.`);
