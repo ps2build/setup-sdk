@@ -96320,8 +96320,10 @@ const external_node_child_process_namespaceObject = __WEBPACK_EXTERNAL_createReq
 
 
 
+
 const MANIFEST_URL = "https://raw.githubusercontent.com/ps2build/manifest/main/latest.json";
 const LATEST_RELEASE_URL = "https://api.github.com/repos/ps2build/ps2build/releases/latest";
+const DIGEST_PREFIX = "sha256:";
 const src_IS_WINDOWS = process.platform === "win32";
 async function main() {
     const inputs = readInputs();
@@ -96397,7 +96399,7 @@ async function latestFromManifest() {
     if (!asset) {
         return undefined;
     }
-    return { tag: entry.tag, assetName, url: asset.url };
+    return { tag: entry.tag, assetName, url: asset.url, sha256: asset.sha256 };
 }
 async function fetchManifest() {
     try {
@@ -96430,31 +96432,84 @@ async function latestFromApi() {
         throw new Error(`No ps2build asset '${assetName}' found in release ${tag}.` +
             (available ? ` Available assets: ${available}` : ""));
     }
-    return { tag, assetName, url: asset.browser_download_url };
+    const sha256 = asset.digest?.startsWith(DIGEST_PREFIX)
+        ? asset.digest.slice(DIGEST_PREFIX.length)
+        : undefined;
+    return { tag, assetName, url: asset.browser_download_url, sha256 };
 }
 // Returns the path of the ps2build executable in the tool cache.
 async function fetchPs2build(release, force) {
     const { tag, assetName } = release;
+    const expectedHash = await expectedSha256(release);
     let cachedDirectory = force ? "" : find("ps2build", tag);
+    if (cachedDirectory && sha256Of(external_node_path_namespaceObject.join(cachedDirectory, assetName)) !== expectedHash) {
+        warning(`The cached ps2build ${tag} does not have the expected SHA-256. Downloading it again.`);
+        cachedDirectory = "";
+    }
     if (cachedDirectory) {
         info(`Found ps2build ${tag} in tool cache.`);
     }
     else {
-        cachedDirectory = await downloadToToolCache(release);
+        cachedDirectory = await downloadToToolCache(release, expectedHash);
     }
     // `tc.find` and `tc.cacheFile` return the cache directory, not the file.
     return external_node_path_namespaceObject.join(cachedDirectory, assetName);
 }
-async function downloadToToolCache(release) {
+async function downloadToToolCache(release, expectedHash) {
     const { tag, assetName, url } = release;
     info(`Downloading ps2build ${tag}...`);
     const downloadedPath = await downloadTool(url).catch((error) => {
         throw new Error(`Failed to download '${assetName}' from ps2build release ${tag}: ${errorMessage(error)}`);
     });
+    verifySha256(downloadedPath, assetName, expectedHash);
     makeExecutable(downloadedPath);
     const cachedDirectory = await cacheFile(downloadedPath, assetName, "ps2build", tag);
     info(`Cached ps2build ${tag} at ${cachedDirectory}`);
     return cachedDirectory;
+}
+// A release that is given by tag has no hash from the manifest. Its SHA256SUMS file gives the hash without a GitHub API request.
+async function expectedSha256(release) {
+    const hash = (release.sha256 || (await sha256FromChecksumFile(release))).toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(hash)) {
+        throw new Error(`ps2build release ${release.tag} publishes no valid SHA-256 for '${release.assetName}', so the download cannot be verified.`);
+    }
+    return hash;
+}
+async function sha256FromChecksumFile(release) {
+    const { tag, assetName } = release;
+    const url = `https://github.com/ps2build/ps2build/releases/download/${tag}/SHA256SUMS`;
+    const response = await fetch(url);
+    if (!response.ok) {
+        throw new Error(`Failed to download SHA256SUMS of ps2build release ${tag}: HTTP ${response.status} ${response.statusText}`);
+    }
+    return sha256InChecksumFile(await response.text(), assetName);
+}
+// Each line is "<hash>  <name>". A "*" before the name marks binary mode.
+function sha256InChecksumFile(content, assetName) {
+    for (const line of content.split(/\r?\n/)) {
+        const [hash, name] = line.trim().split(/\s+/);
+        if (name === assetName || name === `*${assetName}`) {
+            return hash;
+        }
+    }
+    return "";
+}
+// Returns "" if the file cannot be read.
+function sha256Of(file) {
+    try {
+        return external_node_crypto_.createHash("sha256").update(external_node_fs_namespaceObject.readFileSync(file)).digest("hex");
+    }
+    catch {
+        return "";
+    }
+}
+function verifySha256(file, assetName, expected) {
+    const actual = sha256Of(file);
+    if (actual !== expected) {
+        external_node_fs_namespaceObject.rmSync(file, { force: true });
+        throw new Error(`'${assetName}' failed verification: the release publishes SHA-256 ${expected}, the download has ${actual}.`);
+    }
+    info(`Verified sha256 ${actual}`);
 }
 // ps2build finds the SDK root from its own directory. Put the executable in `installDir`, not in `installDir`/bin.
 function installPs2build(cachedExecutable, installDir) {
