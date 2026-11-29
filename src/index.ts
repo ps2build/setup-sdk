@@ -53,6 +53,9 @@ const DIGEST_PREFIX = "sha256:";
 
 const IS_WINDOWS = process.platform === "win32";
 
+// The steps after the action read the SDK folder from this environment variable.
+const SDK_PATH_VARIABLE = "PS2BUILD_SDK";
+
 async function main(): Promise<void> {
   const inputs = readInputs();
 
@@ -316,6 +319,8 @@ function installPs2build(cachedExecutable: string, installDir: string): string {
   core.info(`Installed ps2build to ${executable}`);
 
   core.addPath(installDir);
+  core.setOutput("sdk-path", installDir);
+  core.exportVariable(SDK_PATH_VARIABLE, installDir);
 
   return executable;
 }

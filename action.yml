@@ -1,4 +1,4 @@
-name: 'setup-sdk'
+name: 'Setup ps2build SDK'
 description: >-
   Downloads ps2build and installs the PlayStation 2 toolchain and SDK
   packages on the runner.
@@ -24,6 +24,8 @@ inputs:
 outputs:
   version:
     description: 'The ps2build release tag that the action installed.'
+  sdk-path:
+    description: 'The folder that contains ps2build and the installed components.'
 runs:
   using: node24
   main: dist/index.js
