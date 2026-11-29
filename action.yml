@@ -1,4 +1,4 @@
-name: 'setup-sdk'
+name: 'Setup ps2build SDK'
 description: >-
   Downloads ps2build and installs the PlayStation 2 toolchain and SDK
   packages on the runner.
