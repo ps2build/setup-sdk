@@ -1,0 +1,53 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: sdk
+        uses: ./
+
+      - name: Outputs and environment
+        run: |
+          test -n "${{ steps.sdk.outputs.version }}"
+          test -d "${{ steps.sdk.outputs.sdk-path }}"
+          test "$PS2BUILD_SDK" = "${{ steps.sdk.outputs.sdk-path }}"
+          ps2build --version
+
+      - name: Build a new project
+        run: |
+          cd "$RUNNER_TEMP"
+          ps2build init hello
+          cd hello
+          ps2build build
+          test -f build/bin/hello.elf
+
+  dist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: dist is up to date
+        run: git diff --exit-code -- dist
