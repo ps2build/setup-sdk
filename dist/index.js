@@ -42259,13 +42259,13 @@ var ExitCode;
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function exportVariable(name, val) {
-    const convertedVal = toCommandValue(val);
+    const convertedVal = utils_toCommandValue(val);
     process.env[name] = convertedVal;
     const filePath = process.env['GITHUB_ENV'] || '';
     if (filePath) {
-        return issueFileCommand('ENV', prepareKeyValueMessage(name, val));
+        return file_command_issueFileCommand('ENV', file_command_prepareKeyValueMessage(name, val));
     }
-    issueCommand('set-env', { name }, convertedVal);
+    command_issueCommand('set-env', { name }, convertedVal);
 }
 /**
  * Registers a secret which will get masked from logs
@@ -96325,6 +96325,8 @@ const MANIFEST_URL = "https://raw.githubusercontent.com/ps2build/manifest/main/l
 const LATEST_RELEASE_URL = "https://api.github.com/repos/ps2build/ps2build/releases/latest";
 const DIGEST_PREFIX = "sha256:";
 const src_IS_WINDOWS = process.platform === "win32";
+// The steps after the action read the SDK folder from this environment variable.
+const SDK_PATH_VARIABLE = "PS2BUILD_SDK";
 async function main() {
     const inputs = readInputs();
     info(`Resolving ps2build release: ${inputs.version}`);
@@ -96518,6 +96520,8 @@ function installPs2build(cachedExecutable, installDir) {
     copyExecutable(cachedExecutable, executable);
     info(`Installed ps2build to ${executable}`);
     addPath(installDir);
+    setOutput("sdk-path", installDir);
+    exportVariable(SDK_PATH_VARIABLE, installDir);
     return executable;
 }
 // The tool directory can stay between jobs, and a different job can run the executable at this time.
