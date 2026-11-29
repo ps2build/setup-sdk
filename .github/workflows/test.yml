@@ -39,6 +39,20 @@ jobs:
           ps2build build
           test -f build/bin/hello.elf
 
+  components:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./
+        with:
+          components: ogg
+
+      - name: Only the named component is installed
+        run: |
+          test -d "$PS2BUILD_SDK/packages/world/ogg"
+          test ! -d "$PS2BUILD_SDK/toolchain"
+
   dist:
     runs-on: ubuntu-latest
     steps:
